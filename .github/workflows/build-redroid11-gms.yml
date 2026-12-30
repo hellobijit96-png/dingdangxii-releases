@@ -1,0 +1,83 @@
+name: Build DingDangXII Redroid 11 GMS Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Output image tag (e.g. latest or v1.6.0)"
+        required: true
+        default: "latest"
+      gapps_variant:
+        description: "GMS package variant (mindthegapps recommended, or gapps)"
+        required: true
+        default: "mindthegapps"
+        type: choice
+        options:
+          - mindthegapps
+          - gapps
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Free Disk Space on Runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lzip unzip curl python3-pip git
+
+      - name: Clone Official redroid-script
+        run: |
+          git clone --depth 1 https://github.com/ayasa520/redroid-script.git redroid-script
+          cd redroid-script
+          pip3 install -r requirements.txt
+
+      - name: Build Redroid 11 + GMS + libndk + Widevine L3
+        run: |
+          cd redroid-script
+          if [ "${{ inputs.gapps_variant }}" = "gapps" ]; then
+            python3 redroid.py -a 11.0.0 -g -n -w
+            BUILT_TAG="redroid/redroid:11.0.0_gapps_ndk_widevine"
+          else
+            python3 redroid.py -a 11.0.0 -mtg -n -w
+            BUILT_TAG="redroid/redroid:11.0.0_mindthegapps_ndk_widevine"
+          fi
+          echo "BUILT_TAG=${BUILT_TAG}" >> "$GITHUB_ENV"
+          docker images
+
+      - name: Apply Clean DingDangXII Release-Keys Layer
+        run: |
+          cat << 'DOCKEREOF' > Dockerfile.ddx
+          FROM ${BUILT_TAG}
+          ENTRYPOINT ["/init", "androidboot.hardware=redroid", "ro.setupwizard.mode=DISABLED", "ro.build.tags=release-keys", "ro.build.type=user", "persist.sys.locale=en-US"]
+          DOCKEREOF
+          sed -i "s|\${BUILT_TAG}|${BUILT_TAG}|g" Dockerfile.ddx
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          TARGET_IMAGE="ghcr.io/${OWNER_LOWER}/dingdangxii-android11-gms:${{ inputs.image_tag }}"
+          LATEST_IMAGE="ghcr.io/${OWNER_LOWER}/dingdangxii-android11-gms:latest"
+          echo "TARGET_IMAGE=${TARGET_IMAGE}" >> "$GITHUB_ENV"
+          echo "LATEST_IMAGE=${LATEST_IMAGE}" >> "$GITHUB_ENV"
+          docker build -f Dockerfile.ddx -t "${TARGET_IMAGE}" -t "${LATEST_IMAGE}" .
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push DingDangXII Android 11 GMS Image
+        run: |
+          docker push "${TARGET_IMAGE}"
+          if [ "${TARGET_IMAGE}" != "${LATEST_IMAGE}" ]; then
+            docker push "${LATEST_IMAGE}"
+          fi
+          echo "Published: ${TARGET_IMAGE}"
