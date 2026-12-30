@@ -8,13 +8,13 @@ on:
         required: true
         default: "latest"
       gapps_variant:
-        description: "GMS package variant (mindthegapps recommended, or gapps)"
+        description: "GMS package variant for Android 11 (gapps recommended, or litegapps)"
         required: true
-        default: "mindthegapps"
+        default: "gapps"
         type: choice
         options:
-          - mindthegapps
           - gapps
+          - litegapps
 
 permissions:
   contents: read
@@ -24,11 +24,6 @@ jobs:
   build-and-push:
     runs-on: ubuntu-22.04
     steps:
-      - name: Free Disk Space on Runner
-        run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
-          df -h
-
       - name: Install Build Dependencies
         run: |
           sudo apt-get update
@@ -43,12 +38,12 @@ jobs:
       - name: Build Redroid 11 + GMS + libndk + Widevine L3
         run: |
           cd redroid-script
-          if [ "${{ inputs.gapps_variant }}" = "gapps" ]; then
+          if [ "${{ inputs.gapps_variant }}" = "litegapps" ]; then
+            python3 redroid.py -a 11.0.0 -lg -n -w
+            BUILT_TAG="redroid/redroid:11.0.0_litegapps_ndk_widevine"
+          else
             python3 redroid.py -a 11.0.0 -g -n -w
             BUILT_TAG="redroid/redroid:11.0.0_gapps_ndk_widevine"
-          else
-            python3 redroid.py -a 11.0.0 -mtg -n -w
-            BUILT_TAG="redroid/redroid:11.0.0_mindthegapps_ndk_widevine"
           fi
           echo "BUILT_TAG=${BUILT_TAG}" >> "$GITHUB_ENV"
           docker images
